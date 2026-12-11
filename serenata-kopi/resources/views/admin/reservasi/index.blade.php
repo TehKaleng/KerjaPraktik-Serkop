@@ -132,7 +132,7 @@
             </div>
             @if($r['bentrok'])
               <div style="margin-top:6px;font-size:12px;color:#C0442B;line-height:1.4;" title="Meja sudah dipakai reservasi terkonfirmasi">
-                ⚠ {{ $r['bentrok'] }} sudah terkonfirmasi
+                ⚠ {{ $r['bentrok'] }}
               </div>
             @elseif($r['antrean'] > 0)
               <div style="margin-top:6px;font-size:12px;color:#B4720A;line-height:1.4;" title="Reservasi lain yang masih menunggu di meja dan jam yang sama">

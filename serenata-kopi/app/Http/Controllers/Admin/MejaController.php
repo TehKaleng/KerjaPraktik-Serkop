@@ -23,6 +23,7 @@ class MejaController extends Controller
             'nomor_meja' => 'required|string|max:10',
             'kapasitas'  => 'required|integer|min:1|max:200',
             'area'       => 'nullable|string|max:40',
+            'fleksibel'  => 'nullable|boolean',
         ]);
 
         $kode = 'L' . $validated['lantai'] . '-' . $validated['nomor_meja'];
@@ -36,6 +37,7 @@ class MejaController extends Controller
             'nomor_meja' => $validated['nomor_meja'],
             'kapasitas'  => $validated['kapasitas'],
             'area'       => $validated['area'] ?? null,
+            'fleksibel'  => $request->boolean('fleksibel'),
             'kode'       => $kode,
         ]);
 
@@ -47,9 +49,14 @@ class MejaController extends Controller
         $validated = $request->validate([
             'kapasitas' => 'required|integer|min:1|max:200',
             'area'      => 'nullable|string|max:40',
+            'fleksibel' => 'nullable|boolean',
         ]);
 
-        $meja->update(['kapasitas' => $validated['kapasitas'], 'area' => $validated['area'] ?? null]);
+        $meja->update([
+            'kapasitas' => $validated['kapasitas'],
+            'area'      => $validated['area'] ?? null,
+            'fleksibel' => $request->boolean('fleksibel'),
+        ]);
 
         return back()->with('success', "Meja {$meja->kode} berhasil diperbarui.");
     }

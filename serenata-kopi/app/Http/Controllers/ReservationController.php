@@ -47,7 +47,7 @@ class ReservationController extends Controller
 
         // Data semua meja (untuk ringkasan meja terpilih lintas lantai) dan lama satu sesi
         $semuaMeja = Meja::orderBy('lantai')->orderBy('nomor_meja')
-            ->get(['id', 'kode', 'lantai', 'kapasitas', 'area'])
+            ->get(['id', 'kode', 'lantai', 'kapasitas', 'area', 'fleksibel'])
             ->keyBy('id');
         $durasiMenit = Meja::DURASI_SESI_MENIT;
 
@@ -83,20 +83,54 @@ class ReservationController extends Controller
             'lantai'  => 'required|in:1,2,3',
         ]);
 
-        $meja = Meja::where('lantai', $request->lantai)->orderBy('nomor_meja')->get();
+        $tanggal = $request->tanggal;
+        $jam     = $request->jam;
 
-        $hasil = $meja->map(function ($m) use ($request) {
-            return [
+        // Status setiap meja di semua lantai pada jam tersebut, lengkap dengan alasan bila tidak bisa dipesan.
+        // Nama pemesan lain tidak pernah dikirim, hanya jam pemakaiannya.
+        $semua = Meja::orderBy('lantai')->orderBy('nomor_meja')->get()->map(function ($m) use ($tanggal, $jam) {
+            $data = [
                 'id'         => $m->id,
+                'lantai'     => (int) $m->lantai,
                 'kode'       => $m->kode,
                 'nomor_meja' => $m->nomor_meja,
                 'kapasitas'  => $m->kapasitas,
                 'area'       => $m->area,
-                'tersedia'   => $m->tersediaPada($request->tanggal, $request->jam),
+                'fleksibel'  => (bool) $m->fleksibel,
+                'sisa'       => null,
+                'tersedia'   => true,
+                'alasan'     => null,
             ];
+
+            if ($m->fleksibel) {
+                $data['sisa']     = $m->sisaKursi($tanggal, $jam);
+                $data['tersedia'] = $data['sisa'] > 0;
+                $data['alasan']   = $data['tersedia'] ? null : 'Penuh di jam ini';
+
+                return $data;
+            }
+
+            $lain = $m->reservasiBentrok($tanggal, $jam, ['confirmed'])->first();
+            if ($lain) {
+                $data['tersedia'] = false;
+                $data['alasan']   = 'Sudah dipesan ' . str_replace(':', '.', substr($lain->jam, 0, 5))
+                    . '–' . str_replace(':', '.', $lain->jamSelesai());
+            }
+
+            return $data;
         });
 
-        return response()->json($hasil);
+        // Total kursi kosong di semua lantai, supaya pelanggan tahu kalau jumlah orangnya tidak memadai
+        $kursiKosong = $semua->where('tersedia', true)->sum(fn ($m) => $m['fleksibel'] ? $m['sisa'] : $m['kapasitas']);
+
+        return response()->json([
+            'meja'         => $semua->where('lantai', (int) $request->lantai)->values(),
+            'kursi_kosong' => $kursiKosong,
+            // Sisa kursi semua area tambahan (dipakai form untuk menghitung pilihan lintas lantai)
+            'sisa_area'    => $semua->where('fleksibel', true)->mapWithKeys(fn ($m) => [$m['id'] => $m['sisa']]),
+            'per_lantai'   => $semua->where('tersedia', true)->groupBy('lantai')
+                ->map(fn ($g) => $g->sum(fn ($m) => $m['fleksibel'] ? $m['sisa'] : $m['kapasitas'])),
+        ]);
     }
 
     public function store(Request $request)
@@ -164,17 +198,22 @@ class ReservationController extends Controller
         // Semua meja yang dipilih (bisa beberapa, boleh beda lantai)
         $mejas = Meja::whereIn('id', $validated['meja_ids'])->orderBy('lantai')->orderBy('nomor_meja')->get();
 
-        // Total kursi harus cukup, dan tidak boleh ada meja yang berlebih
-        $pesanKursi = Meja::cekKursi($mejas, (int) $validated['jumlah_orang']);
-        if ($pesanKursi !== null) {
-            return back()->withErrors(['meja_ids' => $pesanKursi])->withInput();
+        // Total kursi harus cukup, tidak boleh ada meja yang berlebih, dan area fleksibel
+        // (Lantai 3) otomatis mendapat sisa kursi yang masih dibutuhkan
+        $pembagian = Meja::hitungKursi(
+            $mejas,
+            (int) $validated['jumlah_orang'],
+            fn ($area) => $area->sisaKursi($validated['tanggal'], $validated['jam'])
+        );
+        if ($pembagian['pesan'] !== null) {
+            return back()->withErrors(['meja_ids' => $pembagian['pesan']])->withInput();
         }
 
         // Meja yang sudah terkunci reservasi terkonfirmasi lain di jam tersebut tidak bisa dipilih
-        $bentrok = Meja::cariBentrok($mejas, $validated['tanggal'], $validated['jam']);
+        $bentrok = Meja::cariBentrok($mejas, $validated['tanggal'], $validated['jam'], null, $pembagian['kursi']);
         if ($bentrok) {
             return back()
-                ->withErrors(['meja_ids' => "Meja {$bentrok[0]->kode} ternyata sudah dipesan orang lain di jam itu. Silakan pilih meja lain."])
+                ->withErrors(['meja_ids' => $bentrok['pesan'] . '. Silakan pilih meja lain atau ubah jam.'])
                 ->withInput();
         }
 
@@ -191,7 +230,7 @@ class ReservationController extends Controller
             ];
         }
 
-        $reservation = DB::transaction(function () use ($validated, $total, $itemsData, $metodeBayar, $mejas) {
+        $reservation = DB::transaction(function () use ($validated, $total, $itemsData, $metodeBayar, $mejas, $pembagian) {
             $reservation = Reservation::create([
                 'user_id'      => auth()->id(),
                 'meja_id'      => $mejas->first()->id, // meja pertama (kolom lama)
@@ -207,7 +246,9 @@ class ReservationController extends Controller
                 'total_harga'  => $total,
             ]);
 
-            $reservation->mejas()->sync($mejas->pluck('id'));
+            $reservation->mejas()->sync(
+                collect($pembagian['kursi'])->map(fn ($n) => ['jumlah_kursi' => $n])->all()
+            );
 
             foreach ($itemsData as $item) {
                 $reservation->items()->create($item);

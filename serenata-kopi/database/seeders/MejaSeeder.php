@@ -9,8 +9,7 @@ class MejaSeeder extends Seeder
 {
     public function run(): void
     {
-        // Lantai 1 & 2 memakai susunan asli kafe (lihat MejaSerenataSeeder).
-        // Lantai 3 diatur lewat menu Meja di panel admin.
+        // Susunan asli kafe: meja per lantai + tambahan meja & kursi (lihat MejaSerenataSeeder)
         $this->call(MejaSerenataSeeder::class);
     }
 }

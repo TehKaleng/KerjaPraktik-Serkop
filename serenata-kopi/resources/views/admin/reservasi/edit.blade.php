@@ -54,8 +54,8 @@
             <div class="ubah-meja-grid">
               @foreach($daftarMeja as $m)
                 <label class="ubah-meja-item">
-                  <input type="checkbox" name="meja_ids[]" value="{{ $m->id }}" data-kapasitas="{{ $m->kapasitas }}" @checked(in_array($m->id, $mejaTerpilih, true))>
-                  <span><strong>{{ $m->kode }}</strong>@if($m->area)<br><small>{{ $m->area }}</small>@endif<br>{{ $m->kapasitas }} kursi</span>
+                  <input type="checkbox" name="meja_ids[]" value="{{ $m->id }}" data-kapasitas="{{ $m->kapasitas }}" data-fleksibel="{{ $m->fleksibel ? 1 : 0 }}" @checked(in_array($m->id, $mejaTerpilih, true))>
+                  <span><strong>{{ $m->kode }}</strong>@if($m->area)<br><small>{{ $m->area }}</small>@endif<br>{{ $m->fleksibel ? 'per kursi, maks '.$m->kapasitas : $m->kapasitas.' kursi' }}</span>
                 </label>
               @endforeach
             </div>
@@ -115,8 +115,16 @@ document.addEventListener('DOMContentLoaded', function () {
 
   function hitung() {
     let total = 0, jumlah = 0;
-    kotak.forEach(k => { if (k.checked) { total += parseInt(k.dataset.kapasitas, 10); jumlah++; } });
+    const areas = [];
     const butuh = parseInt(orang.value, 10) || 0;
+    kotak.forEach(k => {
+      if (!k.checked) return;
+      jumlah++;
+      if (k.dataset.fleksibel === '1') areas.push(parseInt(k.dataset.kapasitas, 10));
+      else total += parseInt(k.dataset.kapasitas, 10);
+    });
+    // Area tambahan otomatis mengisi sisa kursi yang dibutuhkan (urut lantai)
+    areas.forEach(kap => { total += Math.max(0, Math.min(kap, butuh - total)); });
     const cukup = total >= butuh;
     info.textContent = jumlah + ' meja dipilih \u00b7 ' + total + ' kursi untuk ' + butuh + ' orang'
       + (cukup ? ' \u2713' : ' \u2013 kurang ' + (butuh - total) + ' kursi');

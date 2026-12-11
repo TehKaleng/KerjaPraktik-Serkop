@@ -46,6 +46,7 @@ class Reservation extends Model
     public function mejas()
     {
         return $this->belongsToMany(Meja::class, 'reservation_meja')
+            ->withPivot('jumlah_kursi')
             ->orderBy('meja.lantai')
             ->orderBy('meja.nomor_meja');
     }
@@ -62,18 +63,26 @@ class Reservation extends Model
         return $mejas;
     }
 
-    /** Kode semua meja, contoh: "L1-01, L1-02". */
+    /** Kursi yang dipakai reservasi ini di sebuah meja (area fleksibel: sesuai jumlah yang dipesan). */
+    public function kursiDi(Meja $meja): int
+    {
+        return (int) ($meja->pivot->jumlah_kursi ?? $meja->kapasitas);
+    }
+
+    /** Kode semua meja, contoh: "L1-01, L1-02, L3-AREA (40 kursi)". */
     public function kodeMeja(): string
     {
-        $kode = $this->daftarMeja()->pluck('kode')->implode(', ');
+        $kode = $this->daftarMeja()
+            ->map(fn ($m) => $m->fleksibel ? "{$m->kode} ({$this->kursiDi($m)} kursi)" : $m->kode)
+            ->implode(', ');
 
         return $kode !== '' ? $kode : '-';
     }
 
-    /** Total kursi dari semua meja yang dipilih. */
+    /** Total kursi dari semua meja yang dipilih (area fleksibel dihitung sesuai kursi yang dipesan). */
     public function kapasitasMeja(): int
     {
-        return (int) $this->daftarMeja()->sum('kapasitas');
+        return (int) $this->daftarMeja()->sum(fn ($m) => $this->kursiDi($m));
     }
 
     /** Jam selesai sesi (jam mulai + durasi sesi), contoh "17:41". */

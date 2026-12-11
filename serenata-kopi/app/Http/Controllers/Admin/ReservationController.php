@@ -117,7 +117,7 @@ class ReservationController extends Controller
 
             if ($r->status !== 'confirmed' && $mejas->isNotEmpty()) {
                 $tanggal = $r->tanggal->format('Y-m-d');
-                $bentrok = Meja::cariBentrok($mejas, $tanggal, $r->jam, $r->id);
+                $bentrok = Meja::cariBentrok($mejas, $tanggal, $r->jam, $r->id, $this->kursiReservasi($r));
                 $antrean = $mejas
                     ->flatMap(fn ($m) => $m->reservasiBentrok($tanggal, $r->jam, ['pending'], $r->id)->pluck('id'))
                     ->unique()
@@ -142,7 +142,7 @@ class ReservationController extends Controller
                 'total'        => $r->total_harga,
                 'catatan'      => $r->catatan ?: '-',
                 'status'       => $r->status,
-                'bentrok'      => $bentrok ? 'Meja ' . $bentrok[0]->kode . ': ' . $bentrok[1]->nama . ' pukul ' . substr($bentrok[1]->jam, 0, 5) : null,
+                'bentrok'      => $bentrok['pesan'] ?? null,
                 'antrean'      => $antrean,
             ];
         });
@@ -170,12 +170,10 @@ class ReservationController extends Controller
             $mejaIds = $reservasi->daftarMeja()->pluck('id');
             if ($mejaIds->isNotEmpty()) {
                 $mejas = Meja::whereIn('id', $mejaIds)->orderBy('lantai')->orderBy('nomor_meja')->lockForUpdate()->get();
-                $bentrok = Meja::cariBentrok($mejas, $reservasi->tanggal->format('Y-m-d'), $reservasi->jam, $reservasi->id);
+                $bentrok = Meja::cariBentrok($mejas, $reservasi->tanggal->format('Y-m-d'), $reservasi->jam, $reservasi->id, $this->kursiReservasi($reservasi));
 
                 if ($bentrok) {
-                    [$meja, $lain] = $bentrok;
-
-                    return ['gagal', "Meja {$meja->kode} sudah terkonfirmasi untuk {$lain->nama} pukul " . substr($lain->jam, 0, 5)
+                    return ['gagal', $bentrok['pesan']
                         . ". Hubungi {$reservasi->nama} lewat WhatsApp untuk pindah meja atau jam, lalu hapus reservasi ini bila dibatalkan."];
                 }
             }
@@ -273,20 +271,22 @@ class ReservationController extends Controller
         $hasil = DB::transaction(function () use ($reservasi, $data) {
             $mejas = Meja::whereIn('id', $data['meja_ids'])->orderBy('lantai')->orderBy('nomor_meja')->lockForUpdate()->get();
 
-            if ($pesan = Meja::cekKursi($mejas, (int) $data['jumlah_orang'])) {
-                return ['meja_ids', $pesan];
+            $pembagian = Meja::hitungKursi(
+                $mejas,
+                (int) $data['jumlah_orang'],
+                fn ($area) => $area->sisaKursi($data['tanggal'], $data['jam'], $reservasi->id)
+            );
+            if ($pembagian['pesan'] !== null) {
+                return ['meja_ids', $pembagian['pesan']];
             }
 
-            $bentrok = Meja::cariBentrok($mejas, $data['tanggal'], $data['jam'], $reservasi->id);
+            $bentrok = Meja::cariBentrok($mejas, $data['tanggal'], $data['jam'], $reservasi->id, $pembagian['kursi']);
             if ($bentrok) {
-                [$meja, $lain] = $bentrok;
-
-                return ['meja_ids', "Meja {$meja->kode} sudah terkonfirmasi untuk {$lain->nama} pukul "
-                    . substr($lain->jam, 0, 5) . ' pada tanggal tersebut. Pilih meja atau jam lain.'];
+                return ['meja_ids', $bentrok['pesan'] . ' pada tanggal tersebut. Pilih meja atau jam lain.'];
             }
 
             $reservasi->update(collect($data)->except('meja_ids')->all() + ['meja_id' => $mejas->first()->id]);
-            $reservasi->mejas()->sync($mejas->pluck('id'));
+            $reservasi->mejas()->sync(collect($pembagian['kursi'])->map(fn ($n) => ['jumlah_kursi' => $n])->all());
 
             return null;
         });
@@ -330,6 +330,12 @@ class ReservationController extends Controller
         }
 
         return null;
+    }
+
+    /** Kursi yang dipakai reservasi di tiap meja: [id meja => jumlah kursi]. */
+    private function kursiReservasi(Reservation $r): array
+    {
+        return $r->daftarMeja()->mapWithKeys(fn ($m) => [$m->id => $r->kursiDi($m)])->all();
     }
 
     /** Kembali ke daftar reservasi dengan filter yang sama seperti sebelum membuka halaman ubah. */

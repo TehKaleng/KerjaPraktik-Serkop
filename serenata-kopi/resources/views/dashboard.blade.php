@@ -42,9 +42,9 @@
         <div class="dash-reservasi">
           <div class="dash-reservasi-head">
             <div>
-              <strong>{{ $r->tanggal->format('d M Y') }}</strong> · {{ substr($r->jam, 0, 5) }}
-              @if($r->meja)
-                · Meja {{ $r->meja->kode }}
+              <strong>{{ $r->tanggal->format('d M Y') }}</strong> · {{ substr($r->jam, 0, 5) }} - {{ $r->jamSelesai() }}
+              @if($r->daftarMeja()->isNotEmpty())
+                · Meja {{ $r->kodeMeja() }}
               @endif
             </div>
             <div style="display:flex;gap:8px;">

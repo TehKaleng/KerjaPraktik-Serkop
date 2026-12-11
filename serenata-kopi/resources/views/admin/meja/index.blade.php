@@ -22,7 +22,11 @@
       </div>
       <div class="field">
         <label>Kapasitas (orang)</label>
-        <input type="number" name="kapasitas" min="1" value="2" required>
+        <input type="number" name="kapasitas" min="1" max="200" value="4" required>
+      </div>
+      <div class="field">
+        <label>Area / Jenis <span style="font-weight:400;color:var(--text-gray);">(opsional)</span></label>
+        <input type="text" name="area" list="daftar-area" maxlength="40" placeholder="Contoh: Sofa, Non-Smoking, Smoking Room">
       </div>
     </div>
     <div class="form-foot">
@@ -36,7 +40,7 @@
     <div class="panel-head"><h2>Lantai {{ $lantai }}</h2></div>
     <table>
       <thead>
-        <tr><th>Kode</th><th>Nomor</th><th>Kapasitas</th><th>Aksi</th></tr>
+        <tr><th>Kode</th><th>Nomor</th><th>Kapasitas &amp; Area</th><th>Aksi</th></tr>
       </thead>
       <tbody>
         @forelse(($mejaByLantai[$lantai] ?? []) as $meja)
@@ -47,7 +51,8 @@
               <form method="POST" action="{{ route('admin.meja.update', $meja) }}" style="display:flex;gap:8px;align-items:center;">
                 @csrf
                 @method('PUT')
-                <input type="number" name="kapasitas" value="{{ $meja->kapasitas }}" min="1" style="width:70px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);">
+                <input type="number" name="kapasitas" value="{{ $meja->kapasitas }}" min="1" max="200" title="Kapasitas (orang)" style="width:70px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);">
+                <input type="text" name="area" value="{{ $meja->area }}" list="daftar-area" maxlength="40" placeholder="Area (opsional)" title="Area / jenis tempat duduk" style="width:150px;padding:6px 10px;border-radius:6px;border:1px solid var(--border);">
                 <button type="submit" class="btn btn-outline btn-sm">Simpan</button>
               </form>
             </td>
@@ -66,5 +71,12 @@
     </table>
   </div>
 @endforeach
+
+{{-- Saran isian area yang sudah pernah dipakai --}}
+<datalist id="daftar-area">
+  @foreach($daftarArea->merge(['Sofa', 'Non-Smoking', 'Smoking Room'])->unique() as $area)
+    <option value="{{ $area }}">
+  @endforeach
+</datalist>
 
 @endsection

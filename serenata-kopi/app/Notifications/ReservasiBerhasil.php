@@ -27,7 +27,7 @@ class ReservasiBerhasil extends Notification
                 . substr($this->reservation->jam, 0, 5) . " berhasil dibuat.",
             'tanggal'        => $this->reservation->tanggal->format('d M Y'),
             'jam'            => substr($this->reservation->jam, 0, 5),
-            'meja'           => $this->reservation->meja->kode ?? '-',
+            'meja'           => $this->reservation->kodeMeja(),
             'status_bayar'   => $this->reservation->status_bayar,
         ];
     }

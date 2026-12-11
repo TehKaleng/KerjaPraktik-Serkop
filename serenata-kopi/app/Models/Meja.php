@@ -17,14 +17,16 @@ class Meja extends Model
         'nomor_meja',
         'kode',
         'kapasitas',
+        'area',
     ];
 
     /** Lama 1 sesi reservasi (menit). */
     public const DURASI_SESI_MENIT = 120;
 
+    /** Semua reservasi yang memakai meja ini (lewat tabel reservation_meja). */
     public function reservations()
     {
-        return $this->hasMany(Reservation::class, 'meja_id');
+        return $this->belongsToMany(Reservation::class, 'reservation_meja');
     }
 
     /**
@@ -39,9 +41,9 @@ class Meja extends Model
         $target = Carbon::parse($tanggal . ' ' . substr($jam, 0, 5));
 
         return $this->reservations()
-            ->whereDate('tanggal', $tanggal)
-            ->whereIn('status', $status)
-            ->when($kecualiId, fn ($q) => $q->where('id', '!=', $kecualiId))
+            ->whereDate('reservations.tanggal', $tanggal)
+            ->whereIn('reservations.status', $status)
+            ->when($kecualiId, fn ($q) => $q->where('reservations.id', '!=', $kecualiId))
             ->get()
             ->filter(function ($r) use ($target) {
                 $mulai = Carbon::parse($r->tanggal->format('Y-m-d') . ' ' . substr($r->jam, 0, 5));
@@ -59,5 +61,50 @@ class Meja extends Model
     public function tersediaPada(string $tanggal, string $jam, ?int $kecualiId = null): bool
     {
         return $this->reservasiBentrok($tanggal, $jam, ['confirmed'], $kecualiId)->isEmpty();
+    }
+
+    /**
+     * Cek beberapa meja sekaligus. Mengembalikan [meja, reservasi yang bentrok] untuk meja pertama
+     * yang sudah terkunci reservasi terkonfirmasi lain, atau null kalau semua meja kosong.
+     *
+     * @param  iterable<Meja>  $mejas
+     */
+    public static function cariBentrok(iterable $mejas, string $tanggal, string $jam, ?int $kecualiId = null): ?array
+    {
+        foreach ($mejas as $meja) {
+            $bentrok = $meja->reservasiBentrok($tanggal, $jam, ['confirmed'], $kecualiId)->first();
+
+            if ($bentrok) {
+                return [$meja, $bentrok];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Aturan jumlah kursi untuk pilihan banyak meja:
+     * - total kapasitas harus cukup untuk jumlah orang;
+     * - tidak boleh ada meja "berlebih" (kalau meja terkecil dilepas, kursinya masih cukup),
+     *   supaya rombongan kecil tidak mengunci banyak meja.
+     * Mengembalikan pesan kesalahan, atau null kalau pilihan meja sudah pas.
+     *
+     * @param  \Illuminate\Support\Collection<int, Meja>  $mejas
+     */
+    public static function cekKursi($mejas, int $jumlahOrang): ?string
+    {
+        $total = (int) $mejas->sum('kapasitas');
+
+        if ($total < $jumlahOrang) {
+            $kurang = $jumlahOrang - $total;
+
+            return "Kursi dari meja yang dipilih baru {$total}, kurang {$kurang} untuk {$jumlahOrang} orang. Tambah meja lagi.";
+        }
+
+        if ($mejas->count() > 1 && $total - (int) $mejas->min('kapasitas') >= $jumlahOrang) {
+            return "Meja yang dipilih terlalu banyak: {$total} kursi untuk {$jumlahOrang} orang. Lepas salah satu meja.";
+        }
+
+        return null;
     }
 }

@@ -11,7 +11,7 @@ class DashboardController extends Controller
         $user = auth()->user();
 
         $reservasis = $user->reservations()
-            ->with(['meja', 'items.menu'])
+            ->with(['meja', 'mejas', 'items.menu'])
             ->latest()
             ->get();
 

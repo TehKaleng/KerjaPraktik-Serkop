@@ -125,11 +125,14 @@
             @else
               <span class="badge" style="background:#EEF0F4;color:#5b6475;" title="Dipesan sebagai tamu, tanpa akun">Tamu</span>
             @endif<br><span style="color:var(--text-gray);font-size:12px;">{{ $r['wa'] }}</span></td>
-          <td>
+          <td style="max-width:200px;">
             {{ $r['meja'] }}
+            <div style="font-size:11.5px;color:var(--text-gray);margin-top:2px;">
+              {{ $r['orang'] }} orang &middot; {{ $r['kursi'] }} kursi{{ $r['jumlah_meja'] > 1 ? ' ('.$r['jumlah_meja'].' meja)' : '' }}
+            </div>
             @if($r['bentrok'])
               <div style="margin-top:6px;font-size:12px;color:#C0442B;line-height:1.4;" title="Meja sudah dipakai reservasi terkonfirmasi">
-                ⚠ Sudah terkonfirmasi untuk {{ $r['bentrok'] }}
+                ⚠ {{ $r['bentrok'] }} sudah terkonfirmasi
               </div>
             @elseif($r['antrean'] > 0)
               <div style="margin-top:6px;font-size:12px;color:#B4720A;line-height:1.4;" title="Reservasi lain yang masih menunggu di meja dan jam yang sama">
@@ -137,7 +140,7 @@
               </div>
             @endif
           </td>
-          <td>{{ $r['jam'] }}</td>
+          <td>{{ $r['jam'] }}<div style="font-size:11.5px;color:var(--text-gray);">s.d. {{ $r['jam_selesai'] }}</div></td>
           <td style="max-width:220px;font-size:13px;">{{ $r['menu'] ?: '-' }}</td>
           <td>Rp {{ number_format($r['total'], 0, ',', '.') }}</td>
           <td>

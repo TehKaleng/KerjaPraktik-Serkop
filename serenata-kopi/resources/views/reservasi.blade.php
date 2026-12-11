@@ -80,7 +80,7 @@
           </div>
           <div>
             <label>Jumlah Orang</label>
-            <input type="number" name="jumlah_orang" id="input-orang" min="1" value="{{ old('jumlah_orang', 2) }}" required>
+            <input type="number" name="jumlah_orang" id="input-orang" min="1" max="200" value="{{ old('jumlah_orang', 2) }}" required>
           </div>
         </div>
         <div style="margin-top:16px;">
@@ -96,11 +96,21 @@
       <!-- PILIH MEJA -->
       <div class="rsv-card">
         <h3>3. Pilih Meja</h3>
+        <p class="rsv-meja-info">
+          Rombongan? Pilih beberapa meja sekaligus, boleh beda lantai, sampai kursinya cukup.
+          Setiap reservasi berlaku <strong>{{ intdiv($durasiMenit, 60) }} jam</strong><span id="sesi-teks"></span>.
+        </p>
         <p id="meja-hint" style="color:var(--text-muted);font-size:14px;margin-bottom:12px;">
           Isi tanggal &amp; jam dulu di atas untuk melihat meja yang kosong.
         </p>
         <div id="meja-grid" class="rsv-meja-grid"></div>
-        <input type="hidden" name="meja_id" id="input-meja-id">
+
+        {{-- Ringkasan meja terpilih (lintas lantai) dan hitungan kursi --}}
+        <div class="rsv-meja-ringkas" id="meja-ringkas" hidden>
+          <div class="rsv-meja-chips" id="meja-chips"></div>
+          <div class="rsv-kursi" id="kursi-status"></div>
+        </div>
+        <div id="meja-hidden"></div>
       </div>
 
       <!-- PILIH MENU -->
@@ -242,6 +252,24 @@
   }
   .rsv-meja-btn.terpakai{opacity:.35;cursor:not-allowed;text-decoration:line-through;}
   .rsv-meja-btn.dipilih{background:var(--orange);border-color:var(--orange);}
+  .rsv-meja-btn.kecil{opacity:.55;}
+  .rsv-meja-area{display:block;font-size:11px;font-weight:600;color:var(--orange-light);margin:2px 0 1px;}
+  .rsv-meja-btn.dipilih .rsv-meja-area{color:#fff;}
+  .rsv-meja-info{font-size:13.5px;line-height:1.6;color:var(--text-muted);margin:-6px 0 10px;}
+  .rsv-meja-info strong{color:var(--text-light);}
+  .rsv-meja-ringkas{margin-top:16px;padding:14px 16px;border-radius:12px;background:var(--navy-soft);}
+  .rsv-meja-ringkas[hidden]{display:none;}
+  .rsv-meja-chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}
+  .rsv-chip{
+    display:inline-flex;align-items:center;gap:6px;padding:6px 6px 6px 12px;border-radius:999px;
+    background:var(--orange);color:#fff;font-size:13px;font-weight:600;
+  }
+  .rsv-chip button{
+    width:22px;height:22px;border-radius:50%;border:none;background:rgba(255,255,255,.25);
+    color:#fff;cursor:pointer;font-size:14px;line-height:22px;padding:0;
+  }
+  .rsv-kursi{font-size:14px;font-weight:600;color:#ffcf9e;}
+  .rsv-kursi.pas{color:#8fe3a8;}
   .rsv-menu-kategori{color:var(--orange-light);font-size:13px;font-weight:700;letter-spacing:.04em;margin:16px 0 8px;}
   .rsv-menu-item{
     display:flex;justify-content:space-between;align-items:center;padding:12px 0;
@@ -370,8 +398,21 @@ document.addEventListener('DOMContentLoaded', function () {
   const jamInput = document.getElementById('input-jam');
   const mejaGrid = document.getElementById('meja-grid');
   const mejaHint = document.getElementById('meja-hint');
-  const mejaIdInput = document.getElementById('input-meja-id');
   const jamHint = document.getElementById('jam-hint');
+  const orangInput = document.getElementById('input-orang');
+  const mejaRingkas = document.getElementById('meja-ringkas');
+  const mejaChips = document.getElementById('meja-chips');
+  const kursiStatus = document.getElementById('kursi-status');
+  const mejaHidden = document.getElementById('meja-hidden');
+  const sesiTeks = document.getElementById('sesi-teks');
+
+  // Semua meja dari server ({id: {kode, lantai, kapasitas}}) dan lama satu sesi (menit)
+  const SEMUA_MEJA = @json($semuaMeja);
+  const DURASI_MENIT = {{ (int) $durasiMenit }};
+
+  // Meja yang dipilih, bisa dari beberapa lantai: Set berisi id meja
+  const dipilih = new Set((@json(old('meja_ids', []))).map(Number).filter(id => SEMUA_MEJA[id]));
+  let mejaTersediaIds = new Set(); // id meja kosong di lantai yang sedang dibuka
 
   // Jam operasional dari server: weekday (Senin-Jumat) & weekend (Sabtu-Minggu).
   // min = jam buka, max = jam reservasi terakhir (sebelum tutup).
@@ -410,12 +451,85 @@ document.addEventListener('DOMContentLoaded', function () {
     return true;
   }
 
-  function muatMeja() {
+  const jumlahOrang = () => Math.max(1, parseInt(orangInput.value, 10) || 1);
+  const totalKursi = () => [...dipilih].reduce((a, id) => a + SEMUA_MEJA[id].kapasitas, 0);
+  const mejaBerlebih = () => {
+    if (dipilih.size < 2) return false;
+    const min = Math.min(...[...dipilih].map(id => SEMUA_MEJA[id].kapasitas));
+    return totalKursi() - min >= jumlahOrang();
+  };
+
+  // Tampilkan jam mulai - selesai sesi, contoh " (15.41 - 17.41)"
+  function tampilSesi() {
+    if (!jamInput.value) { sesiTeks.textContent = ''; return; }
+    const [h, m] = jamInput.value.split(':').map(Number);
+    const selesai = new Date(2000, 0, 1, h, m + DURASI_MENIT);
+    const dua = (n) => String(n).padStart(2, '0');
+    sesiTeks.textContent = ' (' + titik(jamInput.value) + ' - ' + dua(selesai.getHours()) + '.' + dua(selesai.getMinutes()) + ')';
+  }
+
+  // Ringkasan meja terpilih + hitungan kursi
+  function renderPilihan() {
+    const orang = jumlahOrang();
+    const total = totalKursi();
+    const ids = [...dipilih].sort((a, b) => (SEMUA_MEJA[a].kode > SEMUA_MEJA[b].kode ? 1 : -1));
+
+    mejaRingkas.hidden = ids.length === 0;
+    mejaChips.innerHTML = '';
+    ids.forEach(id => {
+      const m = SEMUA_MEJA[id];
+      const chip = document.createElement('span');
+      chip.className = 'rsv-chip';
+      chip.innerHTML = m.kode + (m.area ? ' ' + m.area : '') + ' &middot; ' + m.kapasitas + ' kursi <button type="button" aria-label="Lepas meja ' + m.kode + '">&times;</button>';
+      chip.querySelector('button').addEventListener('click', () => { dipilih.delete(id); renderPilihan(); tandaiGrid(); });
+      mejaChips.appendChild(chip);
+    });
+
+    const minKursi = ids.length ? Math.min(...ids.map(id => SEMUA_MEJA[id].kapasitas)) : 0;
+    if (ids.length > 1 && total - minKursi >= orang) {
+      kursiStatus.textContent = 'Kursi terpilih: ' + total + ' / ' + orang + ' orang \u2013 mejanya kebanyakan, lepas salah satu meja';
+      kursiStatus.classList.remove('pas');
+    } else if (total >= orang) {
+      kursiStatus.textContent = 'Kursi terpilih: ' + total + ' / ' + orang + ' orang \u2713 Sudah cukup';
+      kursiStatus.classList.add('pas');
+    } else {
+      kursiStatus.textContent = 'Kursi terpilih: ' + total + ' / ' + orang + ' orang \u2013 kurang ' + (orang - total) + ', pilih meja lagi';
+      kursiStatus.classList.remove('pas');
+    }
+  }
+
+  // Tandai meja di lantai yang sedang dibuka: dipilih / sudah cukup (redup)
+  function tandaiGrid() {
+    const cukup = totalKursi() >= jumlahOrang();
+    mejaGrid.querySelectorAll('.rsv-meja-btn').forEach(btn => {
+      const id = Number(btn.dataset.id);
+      btn.classList.toggle('dipilih', dipilih.has(id));
+      btn.classList.toggle('kecil', cukup && !dipilih.has(id) && mejaTersediaIds.has(id));
+    });
+  }
+
+  function klikMeja(id) {
+    if (dipilih.has(id)) {
+      dipilih.delete(id);
+    } else {
+      if (totalKursi() >= jumlahOrang()) {
+        kursiStatus.textContent = 'Kursi sudah cukup untuk ' + jumlahOrang() + ' orang. Lepas meja lain dulu kalau mau ganti meja.';
+        kursiStatus.classList.remove('pas');
+        return;
+      }
+      dipilih.add(id);
+    }
+    renderPilihan();
+    tandaiGrid();
+  }
+
+  function muatMeja(pertahankanPilihan) {
+    tampilSesi();
     const jamValid = aturBatasJam();
     if (!jamValid) {
       mejaHint.textContent = 'Jam di luar jam operasional. Ubah jam dulu untuk melihat meja.';
       mejaGrid.innerHTML = '';
-      mejaIdInput.value = '';
+      dipilih.clear(); renderPilihan();
       return;
     }
     if (!tglInput.value || !jamInput.value) {
@@ -423,28 +537,34 @@ document.addEventListener('DOMContentLoaded', function () {
       mejaGrid.innerHTML = '';
       return;
     }
+    // Tanggal/jam berubah: ketersediaan ikut berubah, jadi pilihan meja dikosongkan
+    if (!pertahankanPilihan) { dipilih.clear(); renderPilihan(); }
     mejaHint.textContent = 'Memuat data meja...';
 
     const url = "{{ route('reservasi.meja-tersedia') }}?tanggal=" + tglInput.value + "&jam=" + jamInput.value + "&lantai=" + lantaiAktif;
     fetch(url)
       .then(r => r.json())
       .then(data => {
-        mejaHint.textContent = 'Klik meja yang masih kosong:';
+        mejaHint.textContent = 'Klik meja yang masih kosong (bisa lebih dari satu):';
         mejaGrid.innerHTML = '';
-        mejaIdInput.value = '';
+        mejaTersediaIds = new Set();
         data.forEach(m => {
           const btn = document.createElement('div');
           btn.className = 'rsv-meja-btn' + (m.tersedia ? '' : ' terpakai');
-          btn.innerHTML = '<strong>' + m.kode + '</strong><br>' + m.kapasitas + ' orang';
+          btn.dataset.id = m.id;
+          btn.innerHTML = '<strong>' + m.kode + '</strong>'
+            + (m.area ? '<span class="rsv-meja-area">' + m.area + '</span>' : '<br>')
+            + m.kapasitas + ' orang';
           if (m.tersedia) {
-            btn.addEventListener('click', function () {
-              document.querySelectorAll('.rsv-meja-btn').forEach(el => el.classList.remove('dipilih'));
-              btn.classList.add('dipilih');
-              mejaIdInput.value = m.id;
-            });
+            mejaTersediaIds.add(m.id);
+            btn.addEventListener('click', () => klikMeja(m.id));
+          } else if (dipilih.has(m.id)) {
+            dipilih.delete(m.id); // keburu dikunci orang lain
           }
           mejaGrid.appendChild(btn);
         });
+        renderPilihan();
+        tandaiGrid();
       });
   }
 
@@ -453,12 +573,14 @@ document.addEventListener('DOMContentLoaded', function () {
       document.querySelectorAll('.rsv-tab').forEach(t => t.classList.remove('active'));
       tab.classList.add('active');
       lantaiAktif = tab.dataset.lantai;
-      muatMeja();
+      muatMeja(true); // pindah lantai: meja yang sudah dipilih di lantai lain tetap disimpan
     });
   });
-  tglInput.addEventListener('change', muatMeja);
-  jamInput.addEventListener('change', muatMeja);
+  tglInput.addEventListener('change', () => muatMeja(false));
+  jamInput.addEventListener('change', () => muatMeja(false));
+  orangInput.addEventListener('input', () => { renderPilihan(); tandaiGrid(); });
   aturBatasJam(); // kalau form dibuka ulang setelah error validasi (old input), batasnya langsung terpasang
+  if (tglInput.value && jamInput.value) muatMeja(true); // muat ulang meja + pilihan lama setelah error validasi
 
   function renderRingkasan() {
     const list = document.getElementById('ringkasan-list');
@@ -586,11 +708,27 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   document.getElementById('form-reservasi').addEventListener('submit', function (e) {
-    if (!mejaIdInput.value) {
+    if (dipilih.size === 0) {
       e.preventDefault();
       alert('Pilih meja dulu ya.');
       return;
     }
+    if (totalKursi() < jumlahOrang()) {
+      e.preventDefault();
+      alert('Kursi dari meja yang dipilih belum cukup untuk ' + jumlahOrang() + ' orang. Tambah meja lagi ya.');
+      return;
+    }
+    if (mejaBerlebih()) {
+      e.preventDefault();
+      alert('Meja yang dipilih terlalu banyak untuk ' + jumlahOrang() + ' orang. Lepas salah satu meja ya.');
+      return;
+    }
+    mejaHidden.innerHTML = '';
+    dipilih.forEach(id => {
+      const inp = document.createElement('input');
+      inp.type = 'hidden'; inp.name = 'meja_ids[]'; inp.value = id;
+      mejaHidden.appendChild(inp);
+    });
     const ids = Object.keys(cart).filter(id => cart[id].qty > 0);
     if (ids.length === 0) {
       e.preventDefault();

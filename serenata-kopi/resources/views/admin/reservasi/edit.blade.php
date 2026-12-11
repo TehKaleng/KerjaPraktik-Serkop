@@ -41,21 +41,27 @@
       </div>
       <div class="field">
         <label for="jumlah_orang">Jumlah Orang</label>
-        <input type="number" id="jumlah_orang" name="jumlah_orang" min="1" max="50" value="{{ old('jumlah_orang', $reservasi->jumlah_orang) }}" required>
+        <input type="number" id="jumlah_orang" name="jumlah_orang" min="1" max="200" value="{{ old('jumlah_orang', $reservasi->jumlah_orang) }}" required>
       </div>
-      <div class="field">
-        <label for="meja_id">Meja</label>
-        <select id="meja_id" name="meja_id" required>
+      <div class="field span-2">
+        <label>Meja <span style="font-weight:400;color:var(--text-gray);">(boleh lebih dari satu untuk rombongan)</span></label>
+        @php
+          $mejaTerpilih = collect(old('meja_ids', $reservasi->daftarMeja()->pluck('id')->all()))->map(fn ($id) => (int) $id)->all();
+        @endphp
+        <div class="ubah-meja">
           @foreach($meja->groupBy('lantai') as $lantai => $daftarMeja)
-            <optgroup label="Lantai {{ $lantai }}">
+            <div class="ubah-meja-lantai">Lantai {{ $lantai }}</div>
+            <div class="ubah-meja-grid">
               @foreach($daftarMeja as $m)
-                <option value="{{ $m->id }}" @selected((int) old('meja_id', $reservasi->meja_id) === $m->id)>
-                  {{ $m->kode }} — {{ $m->kapasitas }} orang
-                </option>
+                <label class="ubah-meja-item">
+                  <input type="checkbox" name="meja_ids[]" value="{{ $m->id }}" data-kapasitas="{{ $m->kapasitas }}" @checked(in_array($m->id, $mejaTerpilih, true))>
+                  <span><strong>{{ $m->kode }}</strong>@if($m->area)<br><small>{{ $m->area }}</small>@endif<br>{{ $m->kapasitas }} kursi</span>
+                </label>
               @endforeach
-            </optgroup>
+            </div>
           @endforeach
-        </select>
+        </div>
+        <div id="ubah-kursi" style="margin-top:8px;font-size:13px;font-weight:600;"></div>
       </div>
       <div class="field span-2">
         <label for="catatan">Catatan</label>
@@ -78,7 +84,7 @@
     </div>
 
     <div style="padding:0 22px 4px;font-size:13px;color:var(--text-gray);">
-      Saat tanggal, jam, atau meja diubah, sistem memeriksa ulang jam operasional, kapasitas meja, dan jadwal reservasi terkonfirmasi lain.
+      Saat tanggal, jam, atau meja diubah, sistem memeriksa ulang jam operasional, total kursi meja, dan jadwal reservasi terkonfirmasi lain. Setiap reservasi berlaku {{ intdiv(\App\Models\Meja::DURASI_SESI_MENIT, 60) }} jam.
     </div>
 
     <div class="form-foot">
@@ -87,5 +93,40 @@
     </div>
   </form>
 </div>
+
+<style>
+  .ubah-meja-lantai{font-size:12.5px;font-weight:700;color:var(--text-gray);margin:10px 0 6px;}
+  .ubah-meja-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;}
+  .ubah-meja-item{display:block;cursor:pointer;margin:0;}
+  .ubah-meja-item input{position:absolute;opacity:0;pointer-events:none;}
+  .ubah-meja-item span{
+    display:block;padding:9px 6px;border:1px solid var(--border);border-radius:8px;text-align:center;
+    font-size:12.5px;line-height:1.4;font-weight:400;
+  }
+  .ubah-meja-item input:checked + span{background:var(--orange);border-color:var(--orange);color:#fff;}
+  .ubah-meja-item input:focus-visible + span{outline:2px solid var(--orange);outline-offset:2px;}
+</style>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+  const kotak = document.querySelectorAll('input[name="meja_ids[]"]');
+  const orang = document.getElementById('jumlah_orang');
+  const info  = document.getElementById('ubah-kursi');
+
+  function hitung() {
+    let total = 0, jumlah = 0;
+    kotak.forEach(k => { if (k.checked) { total += parseInt(k.dataset.kapasitas, 10); jumlah++; } });
+    const butuh = parseInt(orang.value, 10) || 0;
+    const cukup = total >= butuh;
+    info.textContent = jumlah + ' meja dipilih \u00b7 ' + total + ' kursi untuk ' + butuh + ' orang'
+      + (cukup ? ' \u2713' : ' \u2013 kurang ' + (butuh - total) + ' kursi');
+    info.style.color = cukup ? '#1E7B4A' : '#C0442B';
+  }
+
+  kotak.forEach(k => k.addEventListener('change', hitung));
+  orang.addEventListener('input', hitung);
+  hitung();
+});
+</script>
 
 @endsection

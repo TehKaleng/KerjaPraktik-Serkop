@@ -11,8 +11,9 @@ class MejaController extends Controller
     public function index()
     {
         $mejaByLantai = Meja::orderBy('nomor_meja')->get()->groupBy('lantai');
+        $daftarArea   = Meja::whereNotNull('area')->distinct()->orderBy('area')->pluck('area');
 
-        return view('admin.meja.index', compact('mejaByLantai'));
+        return view('admin.meja.index', compact('mejaByLantai', 'daftarArea'));
     }
 
     public function store(Request $request)
@@ -20,7 +21,8 @@ class MejaController extends Controller
         $validated = $request->validate([
             'lantai'     => 'required|in:1,2,3',
             'nomor_meja' => 'required|string|max:10',
-            'kapasitas'  => 'required|integer|min:1',
+            'kapasitas'  => 'required|integer|min:1|max:200',
+            'area'       => 'nullable|string|max:40',
         ]);
 
         $kode = 'L' . $validated['lantai'] . '-' . $validated['nomor_meja'];
@@ -33,6 +35,7 @@ class MejaController extends Controller
             'lantai'     => $validated['lantai'],
             'nomor_meja' => $validated['nomor_meja'],
             'kapasitas'  => $validated['kapasitas'],
+            'area'       => $validated['area'] ?? null,
             'kode'       => $kode,
         ]);
 
@@ -42,12 +45,13 @@ class MejaController extends Controller
     public function update(Request $request, Meja $meja)
     {
         $validated = $request->validate([
-            'kapasitas' => 'required|integer|min:1',
+            'kapasitas' => 'required|integer|min:1|max:200',
+            'area'      => 'nullable|string|max:40',
         ]);
 
-        $meja->update(['kapasitas' => $validated['kapasitas']]);
+        $meja->update(['kapasitas' => $validated['kapasitas'], 'area' => $validated['area'] ?? null]);
 
-        return back()->with('success', "Kapasitas meja {$meja->kode} berhasil diperbarui.");
+        return back()->with('success', "Meja {$meja->kode} berhasil diperbarui.");
     }
 
     public function destroy(Meja $meja)

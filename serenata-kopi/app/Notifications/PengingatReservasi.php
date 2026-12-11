@@ -40,7 +40,8 @@ class PengingatReservasi extends Notification
             ->line('Kami mengingatkan bahwa kamu memiliki reservasi di ' . config('app.name') . ' dalam waktu dekat. Berikut rinciannya:')
             ->line('**Tanggal:** ' . $waktu->translatedFormat('l, d F Y'))
             ->line('**Jam:** ' . $waktu->format('H.i') . ' WIB')
-            ->line('**Meja:** ' . ($r->meja ? $r->meja->kode . ' (Lantai ' . $r->meja->lantai . ')' : '-'))
+            ->line('**Meja:** ' . $r->kodeMeja())
+            ->line('**Durasi:** ' . $waktu->format('H.i') . ' - ' . str_replace(':', '.', $r->jamSelesai()) . ' WIB')
             ->line('**Jumlah orang:** ' . $r->jumlah_orang)
             ->line('**Status:** ' . $status);
 
@@ -67,7 +68,7 @@ class PengingatReservasi extends Notification
         return [
             'reservation_id' => $this->reservation->id,
             'pesan'          => 'Pengingat: reservasi kamu ' . $waktu->translatedFormat('l, d F Y') . ' pukul ' . $waktu->format('H.i')
-                . ' di meja ' . ($this->reservation->meja->kode ?? '-') . '. Sampai jumpa!',
+                . ' di meja ' . $this->reservation->kodeMeja() . '. Sampai jumpa!',
         ];
     }
 }

@@ -53,7 +53,7 @@ class ReservationController extends Controller
         }
 
         // ---------- Susun query ----------
-        $query = Reservation::with(['meja', 'items.menu']);
+        $query = Reservation::with(['meja', 'mejas', 'items.menu']);
 
         if ($dari || $sampai) {
             if ($dari)   $query->whereDate('tanggal', '>=', $dari);
@@ -72,7 +72,8 @@ class ReservationController extends Controller
             $angka = preg_replace('/\D+/', '', $cari);
             $query->where(function ($q) use ($kata, $cari, $angka) {
                 $q->where('nama', 'like', $kata)
-                  ->orWhereHas('meja', fn ($m) => $m->where('kode', 'like', $kata));
+                  ->orWhereHas('meja', fn ($m) => $m->where('kode', 'like', $kata))
+                  ->orWhereHas('mejas', fn ($m) => $m->where('meja.kode', 'like', $kata));
                 if (strlen($angka) >= 3) {
                     $q->orWhere('whatsapp', 'like', '%' . $angka . '%');
                 }
@@ -110,13 +111,17 @@ class ReservationController extends Controller
         $adaFilterLanjut = $cari !== '' || $dari || $sampai || $status || $urut !== 'jam';
 
         $reservasis = $semua->map(function (Reservation $r) {
-            $bentrok = null;   // reservasi terkonfirmasi yang sudah memakai meja & jam ini
-            $antrean = 0;      // reservasi lain yang masih menunggu di meja & jam yang sama
+            $bentrok = null;   // [meja, reservasi terkonfirmasi] yang sudah memakai salah satu meja & jam ini
+            $antrean = 0;      // reservasi lain yang masih menunggu di salah satu meja & jam yang sama
+            $mejas   = $r->daftarMeja();
 
-            if ($r->status !== 'confirmed' && $r->meja) {
+            if ($r->status !== 'confirmed' && $mejas->isNotEmpty()) {
                 $tanggal = $r->tanggal->format('Y-m-d');
-                $bentrok = $r->meja->reservasiBentrok($tanggal, $r->jam, ['confirmed'], $r->id)->first();
-                $antrean = $r->meja->reservasiBentrok($tanggal, $r->jam, ['pending'], $r->id)->count();
+                $bentrok = Meja::cariBentrok($mejas, $tanggal, $r->jam, $r->id);
+                $antrean = $mejas
+                    ->flatMap(fn ($m) => $m->reservasiBentrok($tanggal, $r->jam, ['pending'], $r->id)->pluck('id'))
+                    ->unique()
+                    ->count();
             }
 
             return [
@@ -124,7 +129,10 @@ class ReservationController extends Controller
                 'nama'         => $r->nama,
                 'akun'         => $r->user_id !== null, // true = dipesan lewat akun, false = tamu
                 'wa'           => $r->whatsapp,
-                'meja'         => $r->meja->kode ?? '-',
+                'meja'         => $r->kodeMeja(),
+                'jumlah_meja'  => $mejas->count(),
+                'kursi'        => $r->kapasitasMeja(),
+                'jam_selesai'  => $r->jamSelesai(),
                 'tanggal'      => $r->tanggal->format('d M Y'),
                 'tanggal_key'  => $r->tanggal->format('Y-m-d'),
                 'hari'         => $r->tanggal->locale('id')->translatedFormat('l, d F Y'),
@@ -134,7 +142,7 @@ class ReservationController extends Controller
                 'total'        => $r->total_harga,
                 'catatan'      => $r->catatan ?: '-',
                 'status'       => $r->status,
-                'bentrok'      => $bentrok ? $bentrok->nama . ' pukul ' . substr($bentrok->jam, 0, 5) : null,
+                'bentrok'      => $bentrok ? 'Meja ' . $bentrok[0]->kode . ': ' . $bentrok[1]->nama . ' pukul ' . substr($bentrok[1]->jam, 0, 5) : null,
                 'antrean'      => $antrean,
             ];
         });
@@ -158,19 +166,25 @@ class ReservationController extends Controller
                 return ['ok', 'Reservasi ini sudah dikonfirmasi sebelumnya.'];
             }
 
-            if ($reservasi->meja_id) {
-                $meja = Meja::whereKey($reservasi->meja_id)->lockForUpdate()->first();
-                $bentrok = $meja?->reservasiBentrok($reservasi->tanggal->format('Y-m-d'), $reservasi->jam, ['confirmed'], $reservasi->id)->first();
+            // Semua meja reservasi ini dikunci dulu, lalu dicek satu per satu
+            $mejaIds = $reservasi->daftarMeja()->pluck('id');
+            if ($mejaIds->isNotEmpty()) {
+                $mejas = Meja::whereIn('id', $mejaIds)->orderBy('lantai')->orderBy('nomor_meja')->lockForUpdate()->get();
+                $bentrok = Meja::cariBentrok($mejas, $reservasi->tanggal->format('Y-m-d'), $reservasi->jam, $reservasi->id);
 
                 if ($bentrok) {
-                    return ['gagal', "Meja {$meja->kode} sudah terkonfirmasi untuk {$bentrok->nama} pukul " . substr($bentrok->jam, 0, 5)
+                    [$meja, $lain] = $bentrok;
+
+                    return ['gagal', "Meja {$meja->kode} sudah terkonfirmasi untuk {$lain->nama} pukul " . substr($lain->jam, 0, 5)
                         . ". Hubungi {$reservasi->nama} lewat WhatsApp untuk pindah meja atau jam, lalu hapus reservasi ini bila dibatalkan."];
                 }
             }
 
             $reservasi->update(['status' => 'confirmed']);
 
-            return ['ok', 'Reservasi dikonfirmasi. Meja kini terkunci untuk pelanggan lain di jam tersebut.'];
+            $kata = $mejaIds->count() > 1 ? "{$mejaIds->count()} meja" : 'Meja';
+
+            return ['ok', "Reservasi dikonfirmasi. {$kata} kini terkunci untuk pelanggan lain di jam tersebut."];
         });
 
         return back()->with($hasil[0] === 'ok' ? 'success' : 'error', $hasil[1]);
@@ -192,7 +206,7 @@ class ReservationController extends Controller
                 ->with('error', 'Hanya reservasi yang sudah dikonfirmasi yang dapat diubah.');
         }
 
-        $reservasi->load(['meja', 'items.menu']);
+        $reservasi->load(['meja', 'mejas', 'items.menu']);
         $meja    = Meja::orderBy('lantai')->orderBy('nomor_meja')->get();
         $kembali = $this->urlKembali($request);
 
@@ -222,8 +236,9 @@ class ReservationController extends Controller
             'whatsapp'     => ['required', 'regex:/^08\d{8,12}$/'],
             'tanggal'      => ['required', 'date_format:Y-m-d'],
             'jam'          => ['required', 'date_format:H:i'],
-            'jumlah_orang' => ['required', 'integer', 'min:1', 'max:50'],
-            'meja_id'      => ['required', 'exists:meja,id'],
+            'jumlah_orang' => ['required', 'integer', 'min:1', 'max:200'],
+            'meja_ids'     => ['required', 'array', 'min:1', 'max:40'],
+            'meja_ids.*'   => ['integer', 'distinct', 'exists:meja,id'],
             'catatan'      => ['nullable', 'string', 'max:500'],
         ], [
             'nama.required'         => 'Nama wajib diisi.',
@@ -234,14 +249,16 @@ class ReservationController extends Controller
             'jam.date_format'       => 'Format jam tidak valid.',
             'jumlah_orang.required' => 'Jumlah orang wajib diisi.',
             'jumlah_orang.min'      => 'Jumlah orang minimal 1.',
-            'meja_id.required'      => 'Pilih meja.',
-            'meja_id.exists'        => 'Meja tidak ditemukan.',
+            'meja_ids.required'     => 'Pilih minimal satu meja.',
+            'meja_ids.max'          => 'Maksimal 40 meja dalam satu reservasi.',
+            'meja_ids.*.exists'     => 'Meja tidak ditemukan.',
         ]);
 
         $waktuBaru  = Carbon::parse($data['tanggal'] . ' ' . $data['jam']);
         $jadwalUbah = $data['tanggal'] !== $reservasi->tanggal->format('Y-m-d')
             || $data['jam'] !== substr($reservasi->jam, 0, 5)
-            || (int) $data['meja_id'] !== (int) $reservasi->meja_id;
+            || collect($data['meja_ids'])->map(fn ($id) => (int) $id)->sort()->values()->all()
+                !== $reservasi->daftarMeja()->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
 
         // Jadwal hanya boleh dipindah ke waktu yang belum lewat
         if ($jadwalUbah && $waktuBaru->isPast()) {
@@ -254,19 +271,22 @@ class ReservationController extends Controller
         }
 
         $hasil = DB::transaction(function () use ($reservasi, $data) {
-            $meja = Meja::whereKey($data['meja_id'])->lockForUpdate()->firstOrFail();
+            $mejas = Meja::whereIn('id', $data['meja_ids'])->orderBy('lantai')->orderBy('nomor_meja')->lockForUpdate()->get();
 
-            if ($meja->kapasitas < (int) $data['jumlah_orang']) {
-                return ['jumlah_orang', "Meja {$meja->kode} hanya muat {$meja->kapasitas} orang."];
+            if ($pesan = Meja::cekKursi($mejas, (int) $data['jumlah_orang'])) {
+                return ['meja_ids', $pesan];
             }
 
-            $bentrok = $meja->reservasiBentrok($data['tanggal'], $data['jam'], ['confirmed'], $reservasi->id)->first();
+            $bentrok = Meja::cariBentrok($mejas, $data['tanggal'], $data['jam'], $reservasi->id);
             if ($bentrok) {
-                return ['meja_id', "Meja {$meja->kode} sudah terkonfirmasi untuk {$bentrok->nama} pukul "
-                    . substr($bentrok->jam, 0, 5) . ' pada tanggal tersebut. Pilih meja atau jam lain.'];
+                [$meja, $lain] = $bentrok;
+
+                return ['meja_ids', "Meja {$meja->kode} sudah terkonfirmasi untuk {$lain->nama} pukul "
+                    . substr($lain->jam, 0, 5) . ' pada tanggal tersebut. Pilih meja atau jam lain.'];
             }
 
-            $reservasi->update($data);
+            $reservasi->update(collect($data)->except('meja_ids')->all() + ['meja_id' => $mejas->first()->id]);
+            $reservasi->mejas()->sync($mejas->pluck('id'));
 
             return null;
         });

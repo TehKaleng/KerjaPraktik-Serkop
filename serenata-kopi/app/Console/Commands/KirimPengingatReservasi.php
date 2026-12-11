@@ -39,7 +39,7 @@ class KirimPengingatReservasi extends Command
         $sekarang = now();
         $batas    = $sekarang->copy()->addHours(self::JAM_SEBELUM);
 
-        $kandidat = Reservation::with(['user', 'meja', 'items.menu'])
+        $kandidat = Reservation::with(['user', 'meja', 'mejas', 'items.menu'])
             ->whereNotNull('user_id')
             ->whereNull('pengingat_dikirim_at')
             ->whereIn('status', ['pending', 'confirmed'])
@@ -66,7 +66,7 @@ class KirimPengingatReservasi extends Command
         $this->table(
             ['ID', 'Nama', 'Email', 'Waktu', 'Meja'],
             $kandidat->map(fn (Reservation $r) => [
-                $r->id, $r->nama, $r->user->email, $r->waktuMulai()->format('d-m-Y H:i'), $r->meja->kode ?? '-',
+                $r->id, $r->nama, $r->user->email, $r->waktuMulai()->format('d-m-Y H:i'), $r->kodeMeja(),
             ])->all()
         );
 

@@ -45,7 +45,13 @@ class ReservationController extends Controller
             'weekend' => $this->rentangReservasi($kontak->jam_buka_weekend, $kontak->jam_tutup_weekend),
         ];
 
-        return view('reservasi', compact('menusByKategori', 'qrisAktif', 'jamOperasional'));
+        // Data semua meja (untuk ringkasan meja terpilih lintas lantai) dan lama satu sesi
+        $semuaMeja = Meja::orderBy('lantai')->orderBy('nomor_meja')
+            ->get(['id', 'kode', 'lantai', 'kapasitas', 'area'])
+            ->keyBy('id');
+        $durasiMenit = Meja::DURASI_SESI_MENIT;
+
+        return view('reservasi', compact('menusByKategori', 'qrisAktif', 'jamOperasional', 'semuaMeja', 'durasiMenit'));
     }
 
     /**
@@ -85,6 +91,7 @@ class ReservationController extends Controller
                 'kode'       => $m->kode,
                 'nomor_meja' => $m->nomor_meja,
                 'kapasitas'  => $m->kapasitas,
+                'area'       => $m->area,
                 'tersedia'   => $m->tersediaPada($request->tanggal, $request->jam),
             ];
         });
@@ -108,8 +115,9 @@ class ReservationController extends Controller
             'whatsapp'     => ['required', 'string', 'regex:/^08\d{8,12}$/'],
             'tanggal'      => 'required|date|after_or_equal:today',
             'jam'          => 'required|date_format:H:i',
-            'jumlah_orang' => 'required|integer|min:1',
-            'meja_id'      => 'required|exists:meja,id',
+            'jumlah_orang' => 'required|integer|min:1|max:200',
+            'meja_ids'     => 'required|array|min:1|max:40',
+            'meja_ids.*'   => 'integer|distinct|exists:meja,id',
             'catatan'      => 'nullable|string',
             'metode_bayar' => 'nullable|in:qris,cash',
             'menu_id'      => 'required|array|min:1',
@@ -119,6 +127,9 @@ class ReservationController extends Controller
         ], [
             'whatsapp.regex'  => 'Nomor WhatsApp tidak valid. Gunakan nomor HP Indonesia, contoh: 08123456789.',
             'jam.date_format' => 'Format jam tidak valid. Pilih jam lewat kolom jam, contoh 19:00.',
+            'meja_ids.required' => 'Pilih minimal satu meja.',
+            'meja_ids.max'      => 'Maksimal 40 meja dalam satu reservasi. Untuk acara yang lebih besar, hubungi kami lewat WhatsApp.',
+            'jumlah_orang.max'  => 'Maksimal 200 orang dalam satu reservasi. Untuk acara yang lebih besar, hubungi kami lewat WhatsApp.',
         ]);
 
         // Jam reservasi harus di dalam jam operasional hari itu (weekday / weekend beda jam tutup)
@@ -150,11 +161,20 @@ class ReservationController extends Controller
         // Selama QRIS website nonaktif, semua reservasi otomatis "bayar di kasir" (disimpan sebagai 'cash').
         $metodeBayar = (self::QRIS_AKTIF && ($validated['metode_bayar'] ?? null) === 'qris') ? 'qris' : 'cash';
 
-        $meja = Meja::findOrFail($validated['meja_id']);
+        // Semua meja yang dipilih (bisa beberapa, boleh beda lantai)
+        $mejas = Meja::whereIn('id', $validated['meja_ids'])->orderBy('lantai')->orderBy('nomor_meja')->get();
 
-        if (!$meja->tersediaPada($validated['tanggal'], $validated['jam'])) {
+        // Total kursi harus cukup, dan tidak boleh ada meja yang berlebih
+        $pesanKursi = Meja::cekKursi($mejas, (int) $validated['jumlah_orang']);
+        if ($pesanKursi !== null) {
+            return back()->withErrors(['meja_ids' => $pesanKursi])->withInput();
+        }
+
+        // Meja yang sudah terkunci reservasi terkonfirmasi lain di jam tersebut tidak bisa dipilih
+        $bentrok = Meja::cariBentrok($mejas, $validated['tanggal'], $validated['jam']);
+        if ($bentrok) {
             return back()
-                ->withErrors(['meja_id' => 'Meja yang dipilih ternyata sudah dipesan orang lain. Silakan pilih meja lain.'])
+                ->withErrors(['meja_ids' => "Meja {$bentrok[0]->kode} ternyata sudah dipesan orang lain di jam itu. Silakan pilih meja lain."])
                 ->withInput();
         }
 
@@ -171,10 +191,10 @@ class ReservationController extends Controller
             ];
         }
 
-        $reservation = DB::transaction(function () use ($validated, $total, $itemsData, $metodeBayar) {
+        $reservation = DB::transaction(function () use ($validated, $total, $itemsData, $metodeBayar, $mejas) {
             $reservation = Reservation::create([
                 'user_id'      => auth()->id(),
-                'meja_id'      => $validated['meja_id'],
+                'meja_id'      => $mejas->first()->id, // meja pertama (kolom lama)
                 'nama'         => $validated['nama'],
                 'whatsapp'     => $validated['whatsapp'],
                 'tanggal'      => $validated['tanggal'],
@@ -186,6 +206,8 @@ class ReservationController extends Controller
                 'status_bayar' => $metodeBayar === 'qris' ? 'menunggu_konfirmasi' : 'belum_bayar',
                 'total_harga'  => $total,
             ]);
+
+            $reservation->mejas()->sync($mejas->pluck('id'));
 
             foreach ($itemsData as $item) {
                 $reservation->items()->create($item);
@@ -235,11 +257,13 @@ class ReservationController extends Controller
 
         $labelBayar = $reservation->metode_bayar === 'qris' ? 'QRIS' : 'Bayar di kasir saat datang';
 
+        $reservation->load('mejas', 'meja');
+
         $pesan = "Halo Serenata Kopi & Space, saya mau konfirmasi reservasi:\n"
             . "Nama: {$reservation->nama}\n"
-            . "Meja: " . ($reservation->meja->kode ?? '-') . "\n"
+            . "Meja: " . $reservation->kodeMeja() . " (total {$reservation->kapasitasMeja()} kursi)\n"
             . "Tanggal: {$reservation->tanggal->format('d M Y')}\n"
-            . "Jam: " . substr($reservation->jam, 0, 5) . "\n"
+            . "Jam: " . substr($reservation->jam, 0, 5) . ' - ' . $reservation->jamSelesai() . "\n"
             . "Jumlah orang: {$reservation->jumlah_orang}\n"
             . "Pesanan:\n{$daftarMenu}\n"
             . "Total: Rp " . number_format($reservation->total_harga, 0, ',', '.') . "\n"
